@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Db } from '../common/db.js';
 import { releaseHold } from './hold-seats.js';
+import { takeOverdueHold } from './holds.queries.js';
 
 @Injectable()
 export class ExpiryWorker {
@@ -13,10 +14,7 @@ export class ExpiryWorker {
    */
   runOnce(): Promise<boolean> {
     return this.db.transaction(async (tx) => {
-      const { rows } = await tx.query<{ id: string }>(
-        `SELECT id FROM holds WHERE status = 'active' AND expires_at <= now()
-         ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED`,
-      );
+      const { rows } = await tx.query<{ id: string }>(takeOverdueHold);
       if (!rows[0]) return false;
       await releaseHold(tx, rows[0].id, 'expired');
       return true;

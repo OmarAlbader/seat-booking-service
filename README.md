@@ -37,6 +37,8 @@ Tests and load runs create their own events and leave Summer Concert alone. To s
 | R9: idempotency | `common/idempotency.ts` | `idempotency.test.ts` (T5) |
 | R10: workers | `worker-loop.ts`, `waitlist.worker.ts` | `waitlist-crash.test.ts` (T3) |
 
+The SQL is in one file per feature, such as `holds/holds.queries.ts`. Each query has a descriptive name and a comment that explains its parameters.
+
 T1, T4 and T5 go through nginx to both running API instances. T2 and T3 use a separate database on the same Postgres server. Otherwise the running workers could do the work first and hide a bug. T3 kills a real worker process, after each of the four writes that make up an offer.
 
 ## Load results

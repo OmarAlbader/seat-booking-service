@@ -2,6 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { Db } from '../common/db.js';
 import { giveSeats } from '../holds/hold-seats.js';
 import { type AvailableSeat, chooseSeats } from './choose-seats.js';
+import {
+  lockAvailableSeats,
+  markEntryOffered,
+  putSeatsBackOnSale,
+  takeFirstFittingEntry,
+  takeSectionWithReleasedSeats,
+} from './waitlist.queries.js';
 
 @Injectable()
 export class WaitlistWorker {
@@ -19,40 +26,22 @@ export class WaitlistWorker {
   runOnce(): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       // Only one worker at a time allocates a section, which keeps the queue in order.
-      const { rows: sections } = await tx.query<{ eventId: string; section: string }>(
-        `SELECT event_id AS "eventId", section FROM sections sec
-         WHERE EXISTS (SELECT 1 FROM seats s
-                       WHERE s.event_id = sec.event_id AND s.section = sec.section AND s.status = 'releasing')
-         LIMIT 1 FOR UPDATE SKIP LOCKED`,
-      );
+      const { rows: sections } = await tx.query<{ eventId: string; section: string }>(takeSectionWithReleasedSeats);
       if (!sections[0]) return false;
       const { eventId, section } = sections[0];
 
-      const { rows: seats } = await tx.query<AvailableSeat>(
-        `SELECT seat_id AS "seatId", row, number, status FROM seats
-         WHERE event_id = $1 AND section = $2 AND status IN ('free', 'releasing')
-         ORDER BY seat_id FOR UPDATE`,
-        [eventId, section],
-      );
+      const { rows: seats } = await tx.query<AvailableSeat>(lockAvailableSeats, [eventId, section]);
       // Another worker finished this section just before we locked it.
       if (!seats.some((seat) => seat.status === 'releasing')) return true;
 
       // A user who already has an active hold is skipped but keeps their place (R2).
       const { rows: entries } = await tx.query<{ id: string; userId: string; count: number }>(
-        `SELECT id, user_id AS "userId", count FROM waitlist_entries w
-         WHERE event_id = $1 AND section = $2 AND status = 'waiting' AND count <= $3
-           AND NOT EXISTS (SELECT 1 FROM holds h
-                           WHERE h.event_id = w.event_id AND h.user_id = w.user_id AND h.status = 'active')
-         ORDER BY seq LIMIT 1 FOR UPDATE`,
+        takeFirstFittingEntry,
         [eventId, section, seats.length],
       );
       const entry = entries[0];
       if (!entry) {
-        await tx.query(
-          `UPDATE seats SET status = 'free' WHERE event_id = $1 AND section = $2 AND status = 'releasing'
-             AND seat_id = ANY($3)`,
-          [eventId, section, seats.map((seat) => seat.seatId)],
-        );
+        await tx.query(putSeatsBackOnSale, [eventId, section, seats.map((seat) => seat.seatId)]);
         return true;
       }
 
@@ -64,7 +53,7 @@ export class WaitlistWorker {
       });
       // null: the user took another hold a moment ago. The next step will skip them.
       if (offer) {
-        await tx.query(`UPDATE waitlist_entries SET status = 'offered', hold_id = $2 WHERE id = $1`, [
+        await tx.query(markEntryOffered, [
           entry.id,
           offer.holdId,
         ]);

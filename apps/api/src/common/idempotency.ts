@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { Db, type Tx } from './db.js';
 import { ApiError } from './errors.js';
+import { claimKey, deleteOldKeys, findRecentReply, findReply, saveReply } from './idempotency.queries.js';
 
 const MAX_KEY_LENGTH = 255;
 
@@ -30,11 +31,7 @@ export class Idempotency {
   async findReply(request: Request, userId: string): Promise<Reply | undefined> {
     const key = keyOf(request);
     if (!key) return undefined;
-    const { rows } = await this.db.pool.query<StoredReply>(
-      `SELECT request_hash AS "requestHash", status_code AS status, body FROM idempotency_keys
-       WHERE user_id = $1 AND key = $2 AND created_at > now() - interval '24 hours'`,
-      [userId, key],
-    );
+    const { rows } = await this.db.pool.query<StoredReply>(findRecentReply, [userId, key]);
     return rows[0] && replay(rows[0], hashOf(request));
   }
 
@@ -47,23 +44,14 @@ export class Idempotency {
     return this.db.transaction(async (tx) => {
       // If the same key is being used right now, this waits until that request is
       // finished. A key older than 24 hours is taken over as if it were new.
-      const { rowCount: isFirst } = await tx.query(
-        `INSERT INTO idempotency_keys AS k (user_id, key, request_hash, created_at) VALUES ($1, $2, $3, now())
-         ON CONFLICT (user_id, key) DO UPDATE SET request_hash = excluded.request_hash, created_at = excluded.created_at
-         WHERE k.created_at <= now() - interval '24 hours'`,
-        [userId, key, hash],
-      );
+      const { rowCount: isFirst } = await tx.query(claimKey, [userId, key, hash]);
       if (!isFirst) {
-        const { rows } = await tx.query<StoredReply>(
-          `SELECT request_hash AS "requestHash", status_code AS status, body FROM idempotency_keys
-           WHERE user_id = $1 AND key = $2`,
-          [userId, key],
-        );
+        const { rows } = await tx.query<StoredReply>(findReply, [userId, key]);
         return replay(rows[0]!, hash);
       }
 
       const reply = await runAndCatchRefusal(tx, status, work);
-      await tx.query('UPDATE idempotency_keys SET status_code = $3, body = $4 WHERE user_id = $1 AND key = $2', [
+      await tx.query(saveReply, [
         userId,
         key,
         reply.status,
@@ -74,7 +62,7 @@ export class Idempotency {
   }
 
   async deleteOldKeys(): Promise<void> {
-    await this.db.pool.query(`DELETE FROM idempotency_keys WHERE created_at <= now() - interval '24 hours'`);
+    await this.db.pool.query(deleteOldKeys);
   }
 }
 

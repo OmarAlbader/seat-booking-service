@@ -3,6 +3,15 @@ import type { Tx } from '../common/db.js';
 import { ApiError } from '../common/errors.js';
 import { isUuid } from '../common/uuid.js';
 import { giveSeats, lockSeatsOf, releaseHold } from './hold-seats.js';
+import {
+  checkHoldIsOverdue,
+  createBooking,
+  findEventAndActiveHold,
+  lockOwnHold,
+  lockSeatsInOrder,
+  markHoldConfirmed,
+  markSeatsBooked,
+} from './holds.queries.js';
 
 @Injectable()
 export class HoldsService {
@@ -12,20 +21,11 @@ export class HoldsService {
    * each hold a lock the other needs.
    */
   async create(tx: Tx, eventId: string, userId: string, seatIds: string[]) {
-    const { rows: found } = await tx.query(
-      `SELECT EXISTS (SELECT 1 FROM holds WHERE event_id = $1 AND user_id = $2 AND status = 'active') AS "hasHold"
-       FROM events WHERE id = $1`,
-      [eventId, userId],
-    );
+    const { rows: found } = await tx.query(findEventAndActiveHold, [eventId, userId]);
     if (!found[0]) throw new ApiError('EVENT_NOT_FOUND', 'This event does not exist');
     if (found[0].hasHold) throw activeHoldExists();
 
-    const { rows: seats } = await tx.query<{ seatId: string; status: string }>(
-      `SELECT seat_id AS "seatId", status FROM seats
-       WHERE event_id = $1 AND seat_id = ANY($2)
-       ORDER BY seat_id FOR UPDATE`,
-      [eventId, seatIds],
-    );
+    const { rows: seats } = await tx.query<{ seatId: string; status: string }>(lockSeatsInOrder, [eventId, seatIds]);
     if (seats.length < seatIds.length) {
       const known = new Set(seats.map((seat) => seat.seatId));
       const unknown = seatIds.filter((id) => !known.has(id));
@@ -50,12 +50,9 @@ export class HoldsService {
     if (hold.status !== 'active') throw new ApiError('HOLD_NOT_ACTIVE', `This hold is already ${hold.status}`);
 
     const seatIds = await lockSeatsOf(tx, holdId);
-    await tx.query(`UPDATE holds SET status = 'confirmed' WHERE id = $1`, [holdId]);
-    await tx.query(`UPDATE seats SET status = 'booked' WHERE hold_id = $1`, [holdId]);
-    const { rows } = await tx.query<{ id: string }>(
-      `INSERT INTO bookings (hold_id, event_id, user_id) SELECT id, event_id, user_id FROM holds WHERE id = $1 RETURNING id`,
-      [holdId],
-    );
+    await tx.query(markHoldConfirmed, [holdId]);
+    await tx.query(markSeatsBooked, [holdId]);
+    const { rows } = await tx.query<{ id: string }>(createBooking, [holdId]);
     return { bookingId: rows[0]!.id, seatIds };
   }
 
@@ -70,17 +67,11 @@ export class HoldsService {
   private async lockOwnHold(tx: Tx, holdId: string, userId: string) {
     const notFound = new ApiError('HOLD_NOT_FOUND', 'This hold does not exist');
     if (!isUuid(holdId)) throw notFound;
-    const { rows } = await tx.query<{ status: string }>(
-      'SELECT status FROM holds WHERE id = $1 AND user_id = $2 FOR UPDATE',
-      [holdId, userId],
-    );
+    const { rows } = await tx.query<{ status: string }>(lockOwnHold, [holdId, userId]);
     if (!rows[0]) throw notFound;
     // Read the clock in a second query. We may have waited for the lock, and
     // the hold may have passed its expiry time during that wait.
-    const { rows: clock } = await tx.query<{ overdue: boolean }>(
-      'SELECT expires_at <= clock_timestamp() AS overdue FROM holds WHERE id = $1',
-      [holdId],
-    );
+    const { rows: clock } = await tx.query<{ overdue: boolean }>(checkHoldIsOverdue, [holdId]);
     return { status: rows[0].status, overdue: rows[0].status === 'active' && clock[0]!.overdue };
   }
 }
