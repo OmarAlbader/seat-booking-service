@@ -1,8 +1,11 @@
-import { Body, Controller, Delete, HttpCode, Param, Post } from '@nestjs/common';
+import { Controller, Delete, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { Db } from '../common/db.js';
 import { ApiError } from '../common/errors.js';
+import { Idempotency } from '../common/idempotency.js';
 import { UserId } from '../common/user-id.js';
 import { HoldsService } from './holds.service.js';
+import { RateLimiter } from './rate-limiter.js';
 
 const MAX_SEATS = 6;
 
@@ -11,18 +14,38 @@ export class HoldsController {
   constructor(
     private readonly db: Db,
     private readonly holds: HoldsService,
+    private readonly idempotency: Idempotency,
+    private readonly rateLimiter: RateLimiter,
   ) {}
 
   @Post('events/:eventId/holds')
-  create(@UserId() userId: string, @Param('eventId') eventId: string, @Body() body: unknown) {
-    const seatIds = parseSeatIds(body);
-    return this.db.transaction((tx) => this.holds.create(tx, eventId, userId, seatIds));
+  async create(
+    @UserId() userId: string,
+    @Param('eventId') eventId: string,
+    @Req() request: Request,
+    @Res() response: Response,
+  ) {
+    // Repeats are answered first, so they do not count towards the rate limit.
+    let reply = await this.idempotency.findReply(request, userId);
+    if (!reply) {
+      await this.rateLimiter.check(userId);
+      const seatIds = parseSeatIds(request.body);
+      reply = await this.idempotency.run(request, userId, 201, (tx) =>
+        this.holds.create(tx, eventId, userId, seatIds),
+      );
+    }
+    response.status(reply.status).json(reply.body);
   }
 
   @Post('holds/:holdId/confirm')
-  @HttpCode(200)
-  confirm(@UserId() userId: string, @Param('holdId') holdId: string) {
-    return this.db.transaction((tx) => this.holds.confirm(tx, holdId, userId));
+  async confirm(
+    @UserId() userId: string,
+    @Param('holdId') holdId: string,
+    @Req() request: Request,
+    @Res() response: Response,
+  ) {
+    const reply = await this.idempotency.run(request, userId, 200, (tx) => this.holds.confirm(tx, holdId, userId));
+    response.status(reply.status).json(reply.body);
   }
 
   @Delete('holds/:holdId')

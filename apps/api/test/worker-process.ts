@@ -4,6 +4,7 @@
  * database write, without any chance to clean up.
  */
 import { Db } from '../src/common/db.js';
+import { Idempotency } from '../src/common/idempotency.js';
 import { ExpiryWorker } from '../src/holds/expiry.worker.js';
 import { WaitlistWorker } from '../src/waitlist/waitlist.worker.js';
 import { WorkerLoop } from '../src/worker-loop.js';
@@ -36,4 +37,4 @@ class CrashingDb extends Db {
 }
 
 const db = new CrashingDb(Db.connect().pool);
-new WorkerLoop(new ExpiryWorker(db), new WaitlistWorker(db)).onApplicationBootstrap();
+new WorkerLoop(new ExpiryWorker(db), new WaitlistWorker(db), new Idempotency(db)).onApplicationBootstrap();
