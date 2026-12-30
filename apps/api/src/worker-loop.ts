@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { BeforeApplicationShutdown, Injectable, OnApplicationBootstrap } from '@nestjs/common';
 import { ExpiryWorker } from './holds/expiry.worker.js';
+import { WaitlistWorker } from './waitlist/waitlist.worker.js';
 
 const POLL_INTERVAL_MS = 500;
 
@@ -10,7 +11,10 @@ export class WorkerLoop implements OnApplicationBootstrap, BeforeApplicationShut
   private running = true;
   private finished?: Promise<void>;
 
-  constructor(private readonly expiry: ExpiryWorker) {}
+  constructor(
+    private readonly expiry: ExpiryWorker,
+    private readonly waitlist: WaitlistWorker,
+  ) {}
 
   onApplicationBootstrap(): void {
     this.finished = this.run();
@@ -25,6 +29,7 @@ export class WorkerLoop implements OnApplicationBootstrap, BeforeApplicationShut
   private async run(): Promise<void> {
     while (this.running) {
       await this.drain(() => this.expiry.runOnce());
+      await this.drain(() => this.waitlist.runOnce());
       await sleep(POLL_INTERVAL_MS);
     }
   }
