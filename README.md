@@ -1,6 +1,6 @@
 # Event Seat Booking Service
 
-Hold, confirm and waitlist seats for one event, and stay correct when many people want the same seat. The reasoning is in [DESIGN.md](DESIGN.md).
+Hold, confirm and waitlist seats for one event, and stay correct when many people want the same seat. The reasoning is in [DESIGN.md](DESIGN.md). The AI coding session is in [AI_SESSION.md](AI_SESSION.md).
 
 **Stack:** TypeScript, NestJS, PostgreSQL, Redis, Next.js. Plain SQL through `pg`, tests with Vitest.
 
