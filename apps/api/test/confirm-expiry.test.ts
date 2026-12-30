@@ -119,6 +119,7 @@ test('cancel releases the seats at once, and only the owner can do it', async ()
 // This test forces that order: the confirm has passed its checks but is not
 // finished when the hold passes its expiry time and a worker looks for work.
 test('an expiry cannot interrupt a confirm that is already in progress', async () => {
+  while (await workers[0]!.runOnce()); // clear overdue holds left by other tests
   const eventId = await newEvent(db.pool);
   const user = uniqueUser();
   const { holdId } = await createHold(eventId, user, ['A-1-1']);
