@@ -5,7 +5,7 @@ x-api: &api
   build: { context: ., dockerfile: apps/api/Dockerfile }
   restart: unless-stopped
   depends_on:
-    postgres: { condition: service_healthy }
+    migrate: { condition: service_completed_successfully }
     redis: { condition: service_healthy }
 
 x-api-env: &api-env
@@ -38,6 +38,15 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 1s
       retries: 30
+
+  # Runs once at startup: creates the tables, then the event and its seats.
+  migrate:
+    <<: *api
+    command: ["node", "dist/setup.js"]
+    environment: *api-env
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
 
   api1:
     <<: *api
