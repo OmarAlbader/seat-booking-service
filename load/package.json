@@ -1,0 +1,7 @@
+{
+  "name": "@seat-booking/load",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "tsx load.ts" },
+  "dependencies": { "pg": "^8.23.1", "tsx": "^4.23.0" }
+}

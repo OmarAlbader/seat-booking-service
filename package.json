@@ -1,0 +1,11 @@
+{
+  "name": "seat-booking",
+  "private": true,
+  "workspaces": ["apps/*", "load"],
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "test": "npm test -w apps/api",
+    "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web",
+    "load": "npm start -w load --"
+  }
+}
