@@ -1,4 +1,4 @@
-import { Injectable, OnApplicationShutdown } from '@nestjs/common';
+import { OnApplicationShutdown } from '@nestjs/common';
 import pg from 'pg';
 import { config } from './config.js';
 
@@ -7,19 +7,20 @@ export type Tx = pg.PoolClient;
 const DEADLOCK_DETECTED = '40P01';
 const MAX_ATTEMPTS = 3;
 
-@Injectable()
 export class Db implements OnApplicationShutdown {
-  readonly pool: pg.Pool;
+  constructor(readonly pool: pg.Pool) {}
 
-  constructor() {
-    this.pool = Db.createPool(config.databaseUrl, config.poolSize);
-  }
-
-  static createPool(connectionString: string, max: number): pg.Pool {
-    const pool = new pg.Pool({ connectionString, max, connectionTimeoutMillis: 10_000 });
+  static connect(connectionString = config.databaseUrl, max = config.poolSize): Db {
+    const pool = new pg.Pool({
+      connectionString,
+      max,
+      connectionTimeoutMillis: 10_000,
+      // A process that hangs mid-transaction loses its locks after 10 seconds.
+      idle_in_transaction_session_timeout: 10_000,
+    });
     // Without a listener, a dropped idle connection would crash the process.
     pool.on('error', (error) => console.error('Idle database connection failed:', error.message));
-    return pool;
+    return new Db(pool);
   }
 
   /**
